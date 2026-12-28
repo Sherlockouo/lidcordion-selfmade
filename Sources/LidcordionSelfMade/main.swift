@@ -241,7 +241,7 @@ private final class InstrumentModel: ObservableObject {
     @Published var speed = 0.0
     @Published var pressure = 0.0
     @Published var sensorAvailable = false
-    @Published var message = "READY · MENU / 1-6"
+    @Published var message = "就绪 · 菜单或数字键 1–6"
     @Published private(set) var toastMessage = ""
     @Published private(set) var toastSubline = ""
     @Published private(set) var toastVisible = false
@@ -304,7 +304,7 @@ private final class InstrumentModel: ObservableObject {
             self.sensorAvailable = self.sensor.available
             self.synth.setPressure(self.pressure)
             if self.pressure > 0.05 && self.songTimer == nil {
-                self.message = "PLAYING · AIR \(Int(self.pressure * 100))%"
+                self.message = "演奏中 · 气流 \(Int(self.pressure * 100))%"
             }
         }.store(in: &cancellables)
     }
@@ -336,8 +336,8 @@ private final class InstrumentModel: ObservableObject {
         if code == 53 { NSApplication.shared.keyWindow?.close(); return }
         if code == 36 {
             sensor.reconnect()
-            message = sensor.available ? "SENSOR FOUND" : "SENSOR UNAVAILABLE"
-            showToast(message)
+            message = sensor.available ? "传感器已连接" : "未检测到传感器"
+            showToast("传感器状态", subline: message)
             return
         }
         if code == 49 { releaseAll(); return }
@@ -348,12 +348,13 @@ private final class InstrumentModel: ObservableObject {
         heldCodes.insert(code)
         if let (note, keyLabel) = melodyKeys[code] ?? sharpKeys[code] {
             synth.noteOn(id: Int(code), frequency: noteFrequencies[note] ?? 440)
-            message = "NOTE · \(note)"
-            showToast("NOTE", subline: "\(keyLabel)   ·   \(note)")
+            message = "音符 · \(note)"
+            showToast("", subline: keyLabel)
         } else if let (notes, label) = chordKeys[code] {
             for (index, note) in notes.enumerated() { synth.noteOn(id: Int(code) * 10 + index, frequency: noteFrequencies[note] ?? 440) }
-            message = "CHORD · \(label)"
-            showToast("CHORD", subline: "\(label)   ·   \(notes.joined(separator: " "))")
+            message = "和弦 · \(label)"
+            let physicalKey = chordKeyLabel(code)
+            showToast("", subline: physicalKey)
             if flags.contains(.shift) { synth.noteOn(id: Int(code) * 10 + 9, frequency: noteFrequencies["C5"] ?? 523) }
         }
     }
@@ -398,7 +399,7 @@ private final class InstrumentModel: ObservableObject {
         songTitle = Songbook.songs[index].title
         songSteps = Songbook.songs[index].steps
         songIndex = 0
-        message = "SONG · \(songTitle)"
+        message = "正在播放：\(songTitle)"
         advanceSong()
     }
 
@@ -416,9 +417,13 @@ private final class InstrumentModel: ObservableObject {
         return nil
     }
 
+    private func chordKeyLabel(_ code: UInt16) -> String {
+        [8: "C", 45: "N", 9: "V", 46: "M", 11: "B", 43: ","][code] ?? "?"
+    }
+
     private func nextKeyPreview(after index: Int) -> String {
         let upcoming = songSteps.dropFirst(index + 1).prefix(3).map { noteKeyLabel($0.note) }
-        return upcoming.isEmpty ? "END" : upcoming.joined(separator: "   ")
+        return upcoming.isEmpty ? "结束" : upcoming.joined(separator: "、")
     }
 
     private func advanceSong() {
@@ -432,17 +437,18 @@ private final class InstrumentModel: ObservableObject {
             songCurrentCode = nil
         }
         let step = songSteps[songIndex]
-        let progress = "\(songIndex + 1)/\(songSteps.count)"
+        let stepNumber = songIndex + 1
+        let progress = "第 \(stepNumber) 步"
         if let note = step.note {
             synth.noteOn(id: songVoiceID, frequency: noteFrequencies[note] ?? 440)
             songCurrentCode = noteKeyCode(note)
             if let currentCode = songCurrentCode { autoHeldCodes.insert(currentCode) }
             let key = noteKeyLabel(note)
-            message = "SONG · \(songTitle)  \(progress)"
-            showPlaybackOverlay(title: songTitle, subline: "\(key)   ·   \(note)    \(progress)   NEXT \(nextKeyPreview(after: songIndex))")
+            message = "正在播放：\(songTitle) · \(progress)"
+            showPlaybackOverlay(title: "", subline: key)
         } else {
-            message = "SONG · \(songTitle)  REST \(progress)"
-            showPlaybackOverlay(title: songTitle, subline: "REST    \(progress)   NEXT \(nextKeyPreview(after: songIndex))")
+            message = "正在播放：\(songTitle) · \(progress)"
+            showPlaybackOverlay(title: "", subline: "—")
         }
         songIndex += 1
         let duration = max(step.duration, 0.08)
@@ -460,7 +466,7 @@ private final class InstrumentModel: ObservableObject {
         songSteps.removeAll()
         songIndex = 0
         if resetMessage {
-            message = "READY · MENU / 1-6"
+            message = "就绪 · 菜单或数字键 1–6"
             toastVisible = false
         }
     }
@@ -470,7 +476,7 @@ private final class InstrumentModel: ObservableObject {
         stopDemo()
         stopSong(resetMessage: false)
         synth.releaseAll()
-        message = "READY · MENU / 1-6"
+        message = "就绪 · 菜单或数字键 1–6"
         toastTimer?.invalidate()
         toastVisible = false
         toastSubline = ""
@@ -480,8 +486,8 @@ private final class InstrumentModel: ObservableObject {
     private func startDemo(direction: Double) {
         demoDirection = direction
         guard simulatedTimer == nil else { return }
-        message = "DEMO · hold ↑/↓"
-        showToast("DEMO · hold ↑/↓")
+        message = "演示 · 按住 ↑/↓ 模拟开合"
+        showToast("演示模式", subline: "按住 ↑/↓ 模拟开合")
         simulatedTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             self?.advanceDemo()
         }
@@ -504,7 +510,7 @@ private final class InstrumentModel: ObservableObject {
         pressure += (targetPressure - pressure) * 0.24
         synth.setPressure(pressure)
         if songTimer == nil {
-            message = "DEMO · AIR \(Int(pressure * 100))%"
+            message = "演示 · 气流 \(Int(pressure * 100))%"
         }
     }
 
@@ -557,7 +563,7 @@ private struct BoardView: View {
             // Reserve a real band above the board for the key prompt. The
             // accordion starts below that band instead of sitting behind the
             // prompt when the window is resized.
-            let reservedTop = min(136, max(120, content.height * 0.16))
+            let reservedTop = min(164, max(150, content.height * 0.19))
             let boardHeight = max(240, content.height - reservedTop)
             let scale = min(content.width / 1512, boardHeight / 982)
             let canvasSize = CGSize(width: 1512 * scale, height: 982 * scale)
@@ -565,8 +571,8 @@ private struct BoardView: View {
             let toastScale = min(1, toastWidth / 576)
             // Keep the prompt close to the content edge without touching the
             // title bar when the window is short.
-            let toastTop = max(8, min(14, content.height * 0.018))
-            ZStack {
+            let toastTop = max(22, min(30, content.height * 0.03))
+            ZStack(alignment: .top) {
                 Color(hex: 0xf2c600)
                 VStack(spacing: 0) {
                     Color.clear.frame(height: reservedTop)
@@ -596,18 +602,22 @@ private struct OverlayToast: View {
     var body: some View {
         VStack(spacing: 6) {
             if model.toastVisible {
-                Text(model.toastMessage)
-                    .font(.system(size: 15, weight: .black, design: .monospaced))
-                    .tracking(1.2)
-                    .foregroundStyle(Color(hex: 0x2c211d))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(model.toastSubline)
-                    .font(.system(size: 25, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(hex: 0x1b1918))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.58)
-                    .truncationMode(.tail)
+                if !model.toastMessage.isEmpty {
+                    Text(model.toastMessage)
+                        .font(.system(size: 15, weight: .black, design: .monospaced))
+                        .tracking(1.2)
+                        .foregroundStyle(Color(hex: 0x2c211d))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                if !model.toastSubline.isEmpty {
+                    Text(model.toastSubline)
+                        .font(.system(size: 25, weight: .black, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x1b1918))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.58)
+                        .truncationMode(.tail)
+                }
             }
         }
         .frame(width: 540, height: 112)
@@ -697,15 +707,15 @@ private struct LCDView: View {
                     .font(.system(size: 14, weight: .black, design: .monospaced))
             }
             .frame(height: 20, alignment: .leading)
-            Text(model.message.replacingOccurrences(of: "READY · move the lid to breathe", with: "READY"))
+            Text(model.message)
                 .font(.system(size: 17, weight: .black, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, minHeight: 23, maxHeight: 23, alignment: .leading)
             HStack {
-                Text("LID \(Int(model.angle))°")
+                Text("机盖 \(Int(model.angle))°")
                 Spacer()
-                Text("AIR \(Int(model.pressure * 100))%")
+                Text("气流 \(Int(model.pressure * 100))%")
             }
             .font(.system(size: 12, weight: .bold, design: .monospaced))
         }

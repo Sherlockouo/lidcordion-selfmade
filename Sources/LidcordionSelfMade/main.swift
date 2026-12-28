@@ -445,10 +445,10 @@ private final class InstrumentModel: ObservableObject {
             if let currentCode = songCurrentCode { autoHeldCodes.insert(currentCode) }
             let key = noteKeyLabel(note)
             message = "正在播放：\(songTitle) · \(progress)"
-            showPlaybackOverlay(title: "", subline: key)
+            showPlaybackOverlay(title: "正在播放", subline: key)
         } else {
             message = "正在播放：\(songTitle) · \(progress)"
-            showPlaybackOverlay(title: "", subline: "—")
+            showPlaybackOverlay(title: "正在播放", subline: "—")
         }
         songIndex += 1
         let duration = max(step.duration, 0.08)

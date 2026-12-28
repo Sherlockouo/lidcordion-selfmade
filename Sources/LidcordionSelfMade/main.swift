@@ -907,7 +907,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         capture.alphaValue = 0.01
         hosting.addSubview(capture)
         keyboardCapture = capture
-        let screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
+        // On multi-display setups NSScreen.main can point at a virtual display
+        // with a negative origin. Prefer the primary visible display so the
+        // recording window is always created on the screen the user sees.
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.origin == .zero })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let screenFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
         let window = InteractiveWindow(contentRect: screenFrame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.title = "Lidcordion Self-Made"
         window.contentView = hosting

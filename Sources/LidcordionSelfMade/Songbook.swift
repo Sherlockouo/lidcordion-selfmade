@@ -62,46 +62,53 @@ static let songs: [Song] = [
         D1 F#1 A1 G1 F#1 D1 F#1 E1 | D1 B1 D1 E1 F#1 A1 F#1 E1 |
         D1 B1 G1 A1 F#1 A1 F#1 D1 | G1 B1 A1 G1 A1 F#1 E1 C#1 | D6 R
         """),
-    score("两只老虎", 92, """
-        F G A F | F G A F | A Bb c4 | A Bb c4 |
-        c1 Bb1 A1 G1 F c | c1 Bb1 A1 G1 F c | F C F4 | F C F4
+    score("稻香·练习段", 94, """
+        C E G A | G E D C | C E G A | c B A G |
+        E G A c | B A G E | D E G E | C6 R |
+        C E G A | G E D C | C E G A | c B A G |
+        E G A c | B A G E | D E C6
         """),
-    score("粉刷匠", 152, """
-        G E G E | G E C4 | D F E D | G6 R |
-        G E G E | G E C4 | D F E D | C6 R |
-        D D F F | E C G4 | D F E D | G6 R |
-        G E G E | G E C4 | D F E D | C6 R
+    score("晴天·练习段", 88, """
+        G G A B | c B A G | E G A G | E4 R |
+        G G A B | c B A G | E G A c | B4 R |
+        A A B c | c c B A | G A B G | E6 R |
+        G G A B | c B A G | E D C6
         """),
-    score("新年好", 108, """
-        F F F | C6 | A A A | F6 | F A c | c4 R | Bb A G | G4 R |
-        G A Bb | Bb4 R | A G A | F4 R | F A G | C4 R | E G F | F4 R
+    score("夜曲·练习段", 78, """
+        A C5 B A | G E G A | C5 B A G | E4 R |
+        A C5 B A | G E G A | C5 B A E | D4 R |
+        E G A C5 | B A G E | G A B G | E6 R |
+        A C5 B A | G E D C | C6 R
         """),
-    score("小蜜蜂", 118, """
-        G F E4 | D E F D | C6 R |
-        E F G E | F G A G | E F G E | F G A G |
-        G F E4 | D E F D | C6 R
+    score("海阔天空·练习段", 96, """
+        E G A G | E D C4 | E G A c | B A G4 |
+        E G A G | E D C4 | D E G A | G6 R |
+        A A c B | A G E G | A c B A | G4 R |
+        E G A G | E D C | D E C6
         """),
-    score("伦敦桥", 94, """
-        G3 A1 G F | E F G4 | D E F4 | E F G4 |
-        G3 A1 G F | E F G4 | D4 G4 | E C4 R
+    score("平凡之路·练习段", 86, """
+        C E G G | A G E D | C E G A | c B A4 |
+        G E D C | E G A G | E D C D | E6 R |
+        C E G A | c B A G | E G A c | B4 R |
+        A G E D | C D E G | C6 R
         """),
-    score("划小船", 112, """
-        C3 C3 C D1 E3 | E D1 E F1 G5 R1 |
-        c1 c1 c1 G1 G1 G1 E1 E1 E1 C1 C1 C1 | G F1 E D1 C5 R1 |
-        C3 C3 C D1 E3 | E D1 E F1 G5 R1 |
-        c1 c1 c1 G1 G1 G1 E1 E1 E1 C1 C1 C1 | G F1 E D1 C6
+    score("小幸运·练习段", 90, """
+        G A c B | A G E4 | E G A c | B A G4 |
+        G A c B | A G E D | C E G A | G6 R |
+        E G A c | B A G E | D E G A | c4 R |
+        B A G E | D E C6
         """),
-    score("哦，苏珊娜", 124, """
-        C1 D1 | E G G3 A1 | G E C3 D1 | E E D D | E4 D C1 D1 |
-        E G G3 A1 | G E C3 D1 | E E D D | C6 R |
-        F4 F4 | A A G4 | E E C D | E4 D C1 D1 |
-        E G G3 A1 | G E C3 D1 | E E D D | C6 R
+    score("起风了·练习段", 82, """
+        A A G E | G A c B | A G E4 | E G A G |
+        E D C4 | A A G E | G A c B | A6 R |
+        c B A G | E G A c | B A G E | D4 R |
+        E G A G | E D C | C6 R
         """),
-    score("当圣徒走进来", 132, """
-        C E F | G6 R | R C E F | G6 R | R C E F |
-        G4 E4 | C4 E4 | D6 R | R E E D |
-        C6 C | E4 G4 | G F4 R | R F E F |
-        G4 E4 | C4 D4 | C6 R
+    score("告白气球·练习段", 104, """
+        C E G A | G E D C | E G A c | B A G4 |
+        C E G A | G E D C | D E G A | G6 R |
+        E G A c | B A G E | D E G A | c4 R |
+        B A G E | D E C6
         """),
     score("杨基歌", 154, """
         F F G A | F A G C | F F G A | F4 E4 |

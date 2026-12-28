@@ -549,19 +549,43 @@ private struct BoardView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let scale = min(proxy.size.width / 1512, proxy.size.height / 982)
+            // Keep the 1512×982 artwork inside the actual content area. The
+            // previous fixed-size child could be centered against a larger
+            // layout proposal and hide the top overlay behind a title bar on
+            // smaller resizable windows.
+            let content = proxy.size
+            // Reserve a real band above the board for the key prompt. The
+            // accordion starts below that band instead of sitting behind the
+            // prompt when the window is resized.
+            let reservedTop = min(136, max(120, content.height * 0.16))
+            let boardHeight = max(240, content.height - reservedTop)
+            let scale = min(content.width / 1512, boardHeight / 982)
+            let canvasSize = CGSize(width: 1512 * scale, height: 982 * scale)
+            let toastWidth = min(540, max(320, content.width - 48))
+            let toastScale = min(1, toastWidth / 576)
+            // Keep the prompt close to the content edge without touching the
+            // title bar when the window is short.
+            let toastTop = max(8, min(14, content.height * 0.018))
             ZStack {
                 Color(hex: 0xf2c600)
-                AccordionArtwork(model: model)
-                    .frame(width: 1512, height: 982)
-                    .scaleEffect(scale)
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: reservedTop)
+                    AccordionArtwork(model: model)
+                        .frame(width: 1512, height: 982)
+                        .scaleEffect(scale)
+                        .frame(width: canvasSize.width, height: canvasSize.height)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // Keep the prompt as a fixed overlay so its visibility state
+                // cannot re-propose the board's layout or make it disappear.
                 OverlayToast(model: model)
-                    .padding(.top, 46)
+                    .frame(width: 576, height: 112)
+                    .scaleEffect(toastScale, anchor: .top)
+                    .padding(.top, toastTop)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
-        .ignoresSafeArea()
         .background(Color(hex: 0xf2c600))
     }
 }
@@ -575,12 +599,12 @@ private struct OverlayToast: View {
                 Text(model.toastMessage)
                     .font(.system(size: 15, weight: .black, design: .monospaced))
                     .tracking(1.2)
-                    .foregroundStyle(Color(hex: 0xf4dfae))
+                    .foregroundStyle(Color(hex: 0x2c211d))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(model.toastSubline)
                     .font(.system(size: 25, weight: .black, design: .rounded))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(Color(hex: 0x1b1918))
                     .lineLimit(1)
                     .minimumScaleFactor(0.58)
                     .truncationMode(.tail)
@@ -588,12 +612,12 @@ private struct OverlayToast: View {
         }
         .frame(width: 540, height: 112)
         .padding(.horizontal, 18)
-        .background(RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x2c211d)))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color(hex: 0xf4dfae), lineWidth: 4))
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0xfffdf6)))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color(hex: 0x1b1918), lineWidth: 4))
+        .shadow(color: Color.black.opacity(0.14), radius: 8, y: 3)
         .opacity(model.toastVisible ? 1 : 0)
         .scaleEffect(model.toastVisible ? 1 : 0.96)
         .animation(.easeOut(duration: 0.16), value: model.toastVisible)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .allowsHitTesting(false)
     }
 }
@@ -981,8 +1005,24 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? NSScreen.main
             ?? NSScreen.screens.first
         let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
-        let width = min(max(visibleFrame.width * 0.82, 900), 1200)
-        let height = min(max(visibleFrame.height * 0.82, 620), 790)
+        // Start close to the artwork aspect ratio so the top card and both
+        // side panels remain visible. Leave a margin for the desktop and
+        // title bar, while still allowing the user to resize the window.
+        let artworkAspect = 1512.0 / 982.0
+        let maximumWidth = min(1420.0, visibleFrame.width - 72.0)
+        let maximumHeight = min(900.0, visibleFrame.height - 72.0)
+        var width = maximumWidth
+        var height = min(maximumHeight, width / artworkAspect)
+        if height < maximumHeight {
+            width = min(maximumWidth, maximumHeight * artworkAspect)
+            height = width / artworkAspect
+        }
+        let minimumWidth = min(960.0, maximumWidth)
+        let minimumHeight = min(624.0, maximumHeight)
+        if width < minimumWidth || height < minimumHeight {
+            width = minimumWidth
+            height = min(maximumHeight, max(minimumHeight, width / artworkAspect))
+        }
         let windowFrame = NSRect(
             x: visibleFrame.midX - width / 2,
             y: visibleFrame.midY - height / 2,
@@ -993,7 +1033,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Lidcordion Self-Made"
         window.titleVisibility = .visible
         window.titlebarAppearsTransparent = false
-        window.minSize = NSSize(width: 900, height: 620)
+        window.minSize = NSSize(width: minimumWidth, height: minimumHeight)
         window.contentView = hosting
         window.isOpaque = true
         window.backgroundColor = NSColor(calibratedRed: 0.949, green: 0.776, blue: 0.0, alpha: 1)

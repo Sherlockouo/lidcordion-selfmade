@@ -241,7 +241,7 @@ private final class InstrumentModel: ObservableObject {
     @Published var speed = 0.0
     @Published var pressure = 0.0
     @Published var sensorAvailable = false
-    @Published var message = "READY · 1-6 SONGS"
+    @Published var message = "READY · MENU / 1-6"
     @Published private(set) var toastMessage = ""
     @Published private(set) var toastSubline = ""
     @Published private(set) var toastVisible = false
@@ -460,7 +460,7 @@ private final class InstrumentModel: ObservableObject {
         songSteps.removeAll()
         songIndex = 0
         if resetMessage {
-            message = "READY · choose 1-6"
+            message = "READY · MENU / 1-6"
             toastVisible = false
         }
     }
@@ -470,7 +470,7 @@ private final class InstrumentModel: ObservableObject {
         stopDemo()
         stopSong(resetMessage: false)
         synth.releaseAll()
-        message = "READY · 1-6 SONGS"
+        message = "READY · MENU / 1-6"
         toastTimer?.invalidate()
         toastVisible = false
         toastSubline = ""

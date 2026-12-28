@@ -22,6 +22,6 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-# Start a fresh app instance so recording always targets the visible window
-# and never reuses a hidden window from a previous run.
-open -n "$PWD/$APP_DIR"
+# Reuse the normal app instance when it is already open. This keeps the app
+# from spawning an unclosable duplicate window on every launch.
+open "$PWD/$APP_DIR"

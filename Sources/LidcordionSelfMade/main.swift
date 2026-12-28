@@ -11,6 +11,7 @@ import Combine
 private let noteFrequencies: [String: Double] = [
     "C4": 261.63, "D4": 293.66, "E4": 329.63, "F4": 349.23,
     "G4": 392.00, "A4": 440.00, "B4": 493.88, "C5": 523.25,
+    "D5": 587.33, "E5": 659.25,
     "Cs4": 277.18, "Ds4": 311.13, "Fs4": 369.99, "Gs4": 415.30, "As4": 466.16
 ]
 
@@ -30,51 +31,6 @@ private let chordKeys: [UInt16: ([String], String)] = [
     46: (["A4", "C5", "E4"], "Am"),
     11: (["G4", "B4", "D4"], "G"),
     43: (["E4", "Gs4", "B4"], "Em")
-]
-
-private let songLibrary: [(String, [String])] = [
-    ("HAPPY BIRTHDAY", [
-        "G4", "G4", "A4", "G4", "C5", "B4",
-        "G4", "G4", "A4", "G4", "D4", "C5",
-        "G4", "G4", "G4", "E4", "C5", "B4", "A4",
-        "F4", "F4", "E4", "C5", "D4", "C5"
-    ]),
-    ("TWINKLE", [
-        "C4", "C4", "G4", "G4", "A4", "A4", "G4",
-        "F4", "F4", "E4", "E4", "D4", "D4", "C4"
-    ]),
-    ("ODE TO JOY", [
-        "E4", "E4", "F4", "G4", "G4", "F4", "E4", "D4",
-        "C4", "C4", "D4", "E4", "E4", "D4", "D4",
-        "E4", "E4", "F4", "G4", "G4", "F4", "E4", "D4",
-        "C4", "C4", "D4", "E4", "D4", "C4", "C4"
-    ]),
-    ("MARY HAD A LAMB", [
-        "E4", "D4", "C4", "D4", "E4", "E4", "E4",
-        "D4", "D4", "D4", "E4", "G4", "G4",
-        "E4", "D4", "C4", "D4", "E4", "E4", "E4", "E4",
-        "D4", "D4", "E4", "D4", "C4"
-    ]),
-    ("JINGLE BELLS", [
-        "E4", "E4", "E4", "E4", "E4", "E4",
-        "E4", "G4", "C4", "D4", "E4",
-        "F4", "F4", "F4", "F4", "F4", "E4", "E4", "E4", "E4",
-        "D4", "D4", "E4", "D4", "G4"
-    ]),
-    ("CANON IN D", [
-        "D4", "A4", "B4", "Fs4", "G4", "D4", "G4", "A4",
-        "D4", "A4", "B4", "Fs4", "G4", "D4", "G4", "A4",
-        "B4", "Fs4", "G4", "D4", "E4", "B4", "E4", "Fs4"
-    ])
-]
-
-private let songKeyGuides = [
-    "F F L F ' ;",
-    "F F K K L L K",
-    "H H J K K J H G F F G H H G G",
-    "H G F G H H H",
-    "H H H H H H H K F G H",
-    "G L ; I J G J L"
 ]
 
 private struct OscillatorVoice {
@@ -123,10 +79,14 @@ private final class BellowsSynth {
         startIfNeeded()
         lock.lock()
         if var existing = voices[id] {
+            // Re-triggering a note updates its pitch and restores the attack.
+            // This is required for repeated notes in automatic playback.
+            existing.frequency = frequency
             existing.held = true
+            existing.amplitude = max(existing.amplitude, 0.08)
             voices[id] = existing
         } else {
-            voices[id] = OscillatorVoice(frequency: frequency)
+            voices[id] = OscillatorVoice(frequency: frequency, amplitude: 0.08)
         }
         lock.unlock()
     }
@@ -182,8 +142,24 @@ private final class BellowsSynth {
         lock.lock()
         renderedPressure = smoothPressure
         lock.unlock()
+        // Merge the audio-thread state back without replacing control events
+        // that arrived while the buffer was rendering. The latest held flag
+        // and frequency always win, while phase and envelope come from the
+        // rendered buffer. This prevents dropped notes and stuck releases.
         lock.lock()
-        voices = localVoices.filter { $0.value.held || $0.value.amplitude > 0.001 }
+        var mergedVoices = voices
+        for (id, local) in localVoices {
+            guard var current = mergedVoices[id] else {
+                mergedVoices[id] = local
+                continue
+            }
+            var rendered = local
+            rendered.held = current.held
+            rendered.frequency = current.frequency
+            current = rendered
+            mergedVoices[id] = current
+        }
+        voices = mergedVoices.filter { $0.value.held || $0.value.amplitude > 0.001 }
         lock.unlock()
 
         for buffer in buffers {
@@ -267,7 +243,9 @@ private final class InstrumentModel: ObservableObject {
     @Published var sensorAvailable = false
     @Published var message = "READY · 1-6 SONGS"
     @Published private(set) var toastMessage = ""
+    @Published private(set) var toastSubline = ""
     @Published private(set) var toastVisible = false
+    @Published private(set) var autoHeldCodes = Set<UInt16>()
 
     let sensor = LidAngleSensor()
     private let synth = BellowsSynth()
@@ -281,8 +259,9 @@ private final class InstrumentModel: ObservableObject {
     private var toastTimer: Timer?
     private var songTimer: Timer?
     private var songIndex = 0
-    private var songNotes: [String] = []
+    private var songSteps: [SongStep] = []
     private var songTitle = ""
+    private var songCurrentCode: UInt16?
     private let songVoiceID = 9000
 
     init() {
@@ -333,11 +312,17 @@ private final class InstrumentModel: ObservableObject {
     private func installKeyboardCapture() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            // Leave system shortcuts and text-input combinations to macOS.
+            // Shift remains available for the chord-extension gesture.
+            let systemModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
+            if !event.modifierFlags.intersection(systemModifiers).isEmpty { return event }
             if event.isARepeat { return nil }
             self.handleDown(event.keyCode, flags: event.modifierFlags)
             return nil
         }
         upMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            let systemModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
+            if !event.modifierFlags.intersection(systemModifiers).isEmpty { return event }
             self?.handleUp(event.keyCode)
             return nil
         }
@@ -361,14 +346,14 @@ private final class InstrumentModel: ObservableObject {
         if let song = [18: 0, 19: 1, 20: 2, 21: 3, 22: 4, 23: 5][code] { startSong(song); return }
         guard !heldCodes.contains(code) else { return }
         heldCodes.insert(code)
-        if let (note, _) = melodyKeys[code] ?? sharpKeys[code] {
+        if let (note, keyLabel) = melodyKeys[code] ?? sharpKeys[code] {
             synth.noteOn(id: Int(code), frequency: noteFrequencies[note] ?? 440)
             message = "NOTE · \(note)"
-            showToast("NOTE · \(note)")
+            showToast("NOTE", subline: "\(keyLabel)   ·   \(note)")
         } else if let (notes, label) = chordKeys[code] {
             for (index, note) in notes.enumerated() { synth.noteOn(id: Int(code) * 10 + index, frequency: noteFrequencies[note] ?? 440) }
             message = "CHORD · \(label)"
-            showToast("CHORD · \(label)")
+            showToast("CHORD", subline: "\(label)   ·   \(notes.joined(separator: " "))")
             if flags.contains(.shift) { synth.noteOn(id: Int(code) * 10 + 9, frequency: noteFrequencies["C5"] ?? 523) }
         }
     }
@@ -397,42 +382,86 @@ private final class InstrumentModel: ObservableObject {
         handleUp(code)
     }
 
+    func isHeld(_ code: UInt16) -> Bool {
+        heldCodes.contains(code) || autoHeldCodes.contains(code)
+    }
+
     private func releaseChordExtensions() { }
 
+    func playSongFromMenu(index: Int) {
+        startSong(index)
+    }
+
     private func startSong(_ index: Int) {
-        guard songLibrary.indices.contains(index) else { return }
+        guard Songbook.songs.indices.contains(index) else { return }
         stopSong(resetMessage: false)
-        songTitle = songLibrary[index].0
-        songNotes = songLibrary[index].1
+        songTitle = Songbook.songs[index].title
+        songSteps = Songbook.songs[index].steps
         songIndex = 0
         message = "SONG · \(songTitle)"
-        showToast("SONG \(index + 1) · \(songKeyGuides[index])")
         advanceSong()
-        songTimer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
-            self?.advanceSong()
-        }
+    }
+
+    private func noteKeyLabel(_ note: String?) -> String {
+        guard let note else { return "—" }
+        if let pair = melodyKeys.first(where: { $0.value.0 == note }) { return pair.value.1 }
+        if let pair = sharpKeys.first(where: { $0.value.0 == note }) { return pair.value.1 }
+        return "?"
+    }
+
+    private func noteKeyCode(_ note: String?) -> UInt16? {
+        guard let note else { return nil }
+        if let pair = melodyKeys.first(where: { $0.value.0 == note }) { return pair.key }
+        if let pair = sharpKeys.first(where: { $0.value.0 == note }) { return pair.key }
+        return nil
+    }
+
+    private func nextKeyPreview(after index: Int) -> String {
+        let upcoming = songSteps.dropFirst(index + 1).prefix(3).map { noteKeyLabel($0.note) }
+        return upcoming.isEmpty ? "END" : upcoming.joined(separator: "   ")
     }
 
     private func advanceSong() {
-        guard songIndex < songNotes.count else {
+        guard songIndex < songSteps.count else {
             stopSong(resetMessage: true)
             return
         }
-        synth.noteOff(id: songVoiceID)
-        let note = songNotes[songIndex]
-        synth.noteOn(id: songVoiceID, frequency: noteFrequencies[note] ?? 440)
-        message = "SONG · \(songTitle)  \(songIndex + 1)/\(songNotes.count)"
+        if let currentCode = songCurrentCode {
+            synth.noteOff(id: songVoiceID)
+            autoHeldCodes.remove(currentCode)
+            songCurrentCode = nil
+        }
+        let step = songSteps[songIndex]
+        let progress = "\(songIndex + 1)/\(songSteps.count)"
+        if let note = step.note {
+            synth.noteOn(id: songVoiceID, frequency: noteFrequencies[note] ?? 440)
+            songCurrentCode = noteKeyCode(note)
+            if let currentCode = songCurrentCode { autoHeldCodes.insert(currentCode) }
+            let key = noteKeyLabel(note)
+            message = "SONG · \(songTitle)  \(progress)"
+            showPlaybackOverlay(title: songTitle, subline: "\(key)   ·   \(note)    \(progress)   NEXT \(nextKeyPreview(after: songIndex))")
+        } else {
+            message = "SONG · \(songTitle)  REST \(progress)"
+            showPlaybackOverlay(title: songTitle, subline: "REST    \(progress)   NEXT \(nextKeyPreview(after: songIndex))")
+        }
         songIndex += 1
+        let duration = max(step.duration, 0.08)
+        songTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
+            self?.advanceSong()
+        }
     }
 
     private func stopSong(resetMessage: Bool) {
         songTimer?.invalidate()
         songTimer = nil
         synth.noteOff(id: songVoiceID)
-        songNotes.removeAll()
+        if let currentCode = songCurrentCode { autoHeldCodes.remove(currentCode) }
+        songCurrentCode = nil
+        songSteps.removeAll()
         songIndex = 0
         if resetMessage {
             message = "READY · choose 1-6"
+            toastVisible = false
         }
     }
 
@@ -444,6 +473,8 @@ private final class InstrumentModel: ObservableObject {
         message = "READY · 1-6 SONGS"
         toastTimer?.invalidate()
         toastVisible = false
+        toastSubline = ""
+        autoHeldCodes.removeAll()
     }
 
     private func startDemo(direction: Double) {
@@ -477,13 +508,21 @@ private final class InstrumentModel: ObservableObject {
         }
     }
 
-    private func showToast(_ text: String) {
+    private func showToast(_ text: String, subline: String = "") {
         toastTimer?.invalidate()
         toastMessage = text
+        toastSubline = subline
         toastVisible = true
-        toastTimer = Timer.scheduledTimer(withTimeInterval: 1.25, repeats: false) { [weak self] _ in
+        toastTimer = Timer.scheduledTimer(withTimeInterval: 1.45, repeats: false) { [weak self] _ in
             self?.toastVisible = false
         }
+    }
+
+    private func showPlaybackOverlay(title: String, subline: String) {
+        toastTimer?.invalidate()
+        toastMessage = title
+        toastSubline = subline
+        toastVisible = true
     }
 }
 
@@ -498,8 +537,6 @@ private struct KeyboardSink: NSViewRepresentable {
         view.wantsLayer = true
         DispatchQueue.main.async {
             guard let window = view.window else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(view)
         }
         return view
@@ -533,25 +570,31 @@ private struct OverlayToast: View {
     @ObservedObject var model: InstrumentModel
 
     var body: some View {
-        VStack {
+        VStack(spacing: 6) {
             if model.toastVisible {
                 Text(model.toastMessage)
                     .font(.system(size: 15, weight: .black, design: .monospaced))
+                    .tracking(1.2)
+                    .foregroundStyle(Color(hex: 0xf4dfae))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(model.toastSubline)
+                    .font(.system(size: 25, weight: .black, design: .rounded))
                     .foregroundStyle(Color.white)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .frame(minWidth: 260, maxWidth: 560)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x2c211d)))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: 0xf4dfae), lineWidth: 3))
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.58)
+                    .truncationMode(.tail)
             }
-            Spacer()
         }
+        .frame(width: 540, height: 112)
+        .padding(.horizontal, 18)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x2c211d)))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color(hex: 0xf4dfae), lineWidth: 4))
+        .opacity(model.toastVisible ? 1 : 0)
+        .scaleEffect(model.toastVisible ? 1 : 0.96)
+        .animation(.easeOut(duration: 0.16), value: model.toastVisible)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .allowsHitTesting(false)
-        .animation(.easeOut(duration: 0.18), value: model.toastVisible)
     }
 }
 
@@ -613,7 +656,7 @@ private struct LeftHandPanel: View {
         .frame(width: 302, height: 760)
     }
 
-    private func active(_ code: UInt16) -> Bool { model.heldCodes.contains(code) }
+    private func active(_ code: UInt16) -> Bool { model.isHeld(code) }
 }
 
 private struct LCDView: View {
@@ -711,7 +754,7 @@ private struct RightHandPanel: View {
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 4) {
                     ForEach(Array(whiteKeys.enumerated()), id: \.offset) { _, key in
-                        TrebleWhiteKey(model: model, code: key.1, label: key.0, active: model.heldCodes.contains(key.1), accent: key.2)
+                        TrebleWhiteKey(model: model, code: key.1, label: key.0, active: model.isHeld(key.1), accent: key.2)
                     }
                 }
                 .padding(.leading, 126)
@@ -728,7 +771,7 @@ private struct RightHandPanel: View {
                 .padding(.top, 41)
                 VStack(spacing: 0) {
                     ForEach(Array(blackKeys.enumerated()), id: \.offset) { index, key in
-                            TrebleBlackKey(model: model, code: key.1, label: key.0, active: model.heldCodes.contains(key.1))
+                            TrebleBlackKey(model: model, code: key.1, label: key.0, active: model.isHeld(key.1))
                             .offset(y: CGFloat(index) * 73 + 35)
                     }
                 }
@@ -880,9 +923,6 @@ private struct ContentView: View {
 
     var body: some View {
         BoardView(model: model)
-        .onAppear {
-            NSApp.activate(ignoringOtherApps: true)
-        }
     }
 }
 
@@ -901,6 +941,33 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = InstrumentModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let appMenu = NSMenu(title: "Lidcordion Self-Made")
+        appMenu.addItem(withTitle: "关于 Lidcordion Self-Made", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 Lidcordion Self-Made", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appMenuItem = NSMenuItem(title: "Lidcordion Self-Made", action: nil, keyEquivalent: "")
+        appMenuItem.submenu = appMenu
+
+        let songsMenu = NSMenu(title: "曲目")
+        for (index, song) in Songbook.songs.enumerated() {
+            let item = NSMenuItem(title: "\(index + 1). \(song.title)", action: #selector(playSongFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            songsMenu.addItem(item)
+        }
+        let autoPlayItem = NSMenuItem(title: "自动播放", action: nil, keyEquivalent: "")
+        autoPlayItem.submenu = songsMenu
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windowMenuItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        windowMenuItem.submenu = windowMenu
+        let mainMenu = NSMenu()
+        mainMenu.addItem(appMenuItem)
+        mainMenu.addItem(autoPlayItem)
+        mainMenu.addItem(windowMenuItem)
+        NSApp.mainMenu = mainMenu
+
         let content = ContentView(model: model)
         let hosting = NSHostingView(rootView: content)
         let capture = KeyboardCaptureView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
@@ -913,37 +980,46 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let targetScreen = NSScreen.screens.first(where: { $0.frame.origin == .zero })
             ?? NSScreen.main
             ?? NSScreen.screens.first
-        let screenFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
-        let window = InteractiveWindow(contentRect: screenFrame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
+        let width = min(max(visibleFrame.width * 0.82, 900), 1200)
+        let height = min(max(visibleFrame.height * 0.82, 620), 790)
+        let windowFrame = NSRect(
+            x: visibleFrame.midX - width / 2,
+            y: visibleFrame.midY - height / 2,
+            width: width,
+            height: height
+        )
+        let window = InteractiveWindow(contentRect: windowFrame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Lidcordion Self-Made"
+        window.titleVisibility = .visible
+        window.titlebarAppearsTransparent = false
+        window.minSize = NSSize(width: 900, height: 620)
         window.contentView = hosting
         window.isOpaque = true
         window.backgroundColor = NSColor(calibratedRed: 0.949, green: 0.776, blue: 0.0, alpha: 1)
-        window.hasShadow = false
-        // Keep the instrument above ordinary windows so opening it from a
-        // terminal or the desktop reliably leaves the playable surface visible.
-        window.level = .floating
+        window.hasShadow = true
+        window.level = .normal
         window.ignoresMouseEvents = false
         window.acceptsMouseMovedEvents = true
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        window.setFrame(screenFrame, display: true)
+        window.collectionBehavior = [.fullScreenAuxiliary]
+        window.setFrame(windowFrame, display: true)
         self.window = window
         DispatchQueue.main.async {
-            NSApplication.shared.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
             window.makeFirstResponder(capture)
         }
     }
 
+    @objc private func playSongFromMenu(_ sender: NSMenuItem) { model.playSongFromMenu(index: sender.tag) }
+
     func applicationDidBecomeActive(_ notification: Notification) {
-        guard let window, let keyboardCapture else { return }
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(keyboardCapture)
+        // AppKit keeps a normal window's key status. Do not steal focus back
+        // from another application after the user switches away.
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let window, let keyboardCapture else { return true }
+        if flag { return true }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(keyboardCapture)
         return true
@@ -952,13 +1028,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
-@main
-struct LidcordionSelfMadeMain {
-    static func main() {
-        let application = NSApplication.shared
-        application.setActivationPolicy(.regular)
-        let delegate = AppDelegate()
-        application.delegate = delegate
-        withExtendedLifetime(delegate) { application.run() }
-    }
-}
+private let application = NSApplication.shared
+application.setActivationPolicy(.regular)
+private let delegate = AppDelegate()
+application.delegate = delegate
+withExtendedLifetime(delegate) { application.run() }
